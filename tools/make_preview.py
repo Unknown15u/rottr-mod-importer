@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(__file__)
 BG = os.path.join(HERE, "..", "app", "src", "main", "res", "drawable-nodpi", "bg_main.jpg")
-OUT = os.path.expanduser("~/rottr-importer-v16-preview.png")
+OUT = os.path.expanduser("~/workspace/your_files/rottr-importer-v16-preview.png")
 W, H = 1080, 2400
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -69,14 +69,14 @@ y = button(y, "Outra pasta…")
 y = card(1010, 990)
 d.text((x0 + 48, y), "2 · Arquivos de mod", font=font(44, True), fill=ACCENT)
 y = chip(y + 66, "Mods prontos")
-for line in ["3 mod(s) na fila:", "1. example-outfit-a.zip",
-             "2. example-outfit-b.7z", "3. outfit-siberia.zip"]:
+for line in ["3 mod(s) na fila:", "1. Bunny Lara Barefoot.zip",
+             "2. Lara Nude Jiggle (Barefoot).7z", "3. outfit-siberia.zip"]:
     d.text((x0 + 48, y), line, font=font(40), fill=MUTED)
     y += 56
 y = button(y + 16, "Escolher arquivos de mod")
 d.text((x0 + 48, y + 8), "3 · Instalar", font=font(44, True), fill=ACCENT)
 y = button(y + 84, "Instalar mods", primary=True)
-d.text((x0 + 48, y + 4), "Mod 2 de 3: example-outfit-b.7z", font=font(38), fill=ACCENT)
+d.text((x0 + 48, y + 4), "Mod 2 de 3: Lara Nude Jiggle (Barefoot).7z", font=font(38), fill=ACCENT)
 d.text((x0 + 48, y + 58), "Gerando pacote… 64%", font=font(38), fill=ACCENT)
 d.rounded_rectangle([x0 + 48, y + 128, x1 - 48, y + 156], 14, fill=(14, 27, 36))
 d.rounded_rectangle([x0 + 48, y + 128, x0 + 48 + int((x1 - x0 - 96) * 0.64), y + 156], 14,
@@ -84,7 +84,7 @@ d.rounded_rectangle([x0 + 48, y + 128, x0 + 48 + int((x1 - x0 - 96) * 0.64), y +
 
 y = card(2030, 300)
 d.text((x0 + 48, y), "Mods instalados", font=font(44, True), fill=ACCENT)
-d.text((x0 + 48, y + 80), "example_outfit_mod", font=font(42), fill=TEXT)
+d.text((x0 + 48, y + 80), "bunny_lara_barefoot", font=font(42), fill=TEXT)
 d.text((x1 - 260, y + 80), "Remover", font=font(40), fill=(232, 160, 160))
 
 img.convert("RGB").save(OUT)

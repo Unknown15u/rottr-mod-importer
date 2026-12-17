@@ -13,12 +13,17 @@ port (game folder under `Android/data/...`), this app still works via
 the optional Shizuku mode or by exporting generated mods to Download
 for manual copying. Latest APK: see this repo's Releases.
 
-Features: remembered game folder, multi-mod install queue, real
-progress bar, disk-backed resource index (fast repeat installs, low
-memory), installed-mod list with removal, automatic PT-BR/English UI
-following the phone language.
+Features: remembered game folder, multi-mod install queue with
+automatic dependency ordering, conflict warnings before installing,
+enable/disable mods without deleting, backup/restore of all mods to a
+single zip, game-folder and free-space checks, mod search and details,
+update notice, shareable session log, real progress bar, disk-backed
+resource index (fast repeat installs, low memory), automatic
+PT-BR/English UI following the phone language.
 
 ---
+
+# ROTTR Mod Importer
 
 App Android separado (Kotlin) que importa mods do Rise of the Tomb Raider
 no formato ROTTR Mod Manager / TrRebootModTools (.7z ou .zip com
@@ -68,12 +73,13 @@ Arquivos Gradle estão no projeto, mas nesta VM o daemon do Gradle é morto
 antes de responder, então o APK entregue foi compilado com
 `./build-apk.sh` (aapt2 + kotlinc + d8 + zipalign + apksigner, dependências
 em `/var/tmp/deps`). Assinatura com
-sua própria keystore (variáveis `KEYSTORE`/`KEYSTORE_PASS_FILE`; nunca commite keystore nem senha).
+`~/workspace/keystores-backup/rottr-mod-importer.keystore`
+(senha no arquivo ao lado; nunca apagar keystores).
 
 ## Verificação (JVM)
 
 `CoreTest` gera os dois mods conhecidos a partir do subconjunto
-update3+endurance e compara com a saída de referência local (`ROTTR_TEST_BASE`):
+update3+endurance e compara com `~/workspace/rottr-mods/output/`:
 contagens idênticas (51/58 e 11/12 recursos, 50 e 26 coleções,
 512 e 120 usos substituídos), .nfo idênticos, tamanhos dos .tiger
 idênticos, recursos descomprimidos e descritores externos idênticos.
@@ -138,34 +144,48 @@ alguns minutos na primeira instalação de cada sessão).
   fila; resumo final no registro. Um arquivo só continua funcionando.
 - Lógica de instalação/remoção (Core.kt) inalterada.
 
-## Open source / building
+## v1.7 — conflitos, ativar/desativar, backup e mais
 
-This app is open source under the MIT License (see `LICENSE`).
-Full source is in this folder; no keystore or password is included —
-use your own signing key.
-
-### Option A: Gradle / Android Studio
-Open this folder in Android Studio (or use a Gradle wrapper of your
-choice) and build the `app` module. Dependencies (see
-`app/build.gradle.kts`): AndroidX DocumentFile 1.0.1, Apache Commons
-Compress 1.27.1, XZ for Java 1.10, Shizuku api/provider 13.1.5
-(optional fallback only), Kotlin stdlib. minSdk 29, targetSdk 35.
-
-### Option B: manual build (`build-apk.sh`)
-Drives aapt2 + kotlinc + d8 + zipalign + apksigner directly, no Gradle
-daemon needed. Requirements:
-- JDK 17 (`JAVA_HOME`), Android SDK with build-tools 36.0.0 and
-  platform android-36 (`ANDROID_HOME`), `kotlinc` on PATH.
-- Dependency jars/AARs in `$DEPS` (default `/var/tmp/deps`):
-  kotlin-stdlib-2.0.21.jar, annotations-13.0.jar,
-  commons-compress-1.27.1.jar, commons-io-2.16.1.jar,
-  commons-lang3-3.16.0.jar, commons-codec-1.17.1.jar, xz-1.10.jar,
-  documentfile-1.0.1.aar, and Shizuku api/aidl/provider 13.1.5 AARs.
-  (commons-io/lang3/codec are required transitives of Commons Compress;
-  without them SevenZFile fails at runtime.)
-- Signing: set `KEYSTORE` and `KEYSTORE_PASS_FILE` to your own
-  keystore/password file (defaults under `~/.android/`; a new keystore
-  is generated on first run if missing). Never commit either file.
-- Output APK path: `OUT_APK` (default `./ROTTR-Mod-Importer.apk`).
-
-Run: `./build-apk.sh`
+- **Aviso de conflito:** antes de instalar, compara os recursos que o
+  mod novo substitui com os recursos que vivem nos pacotes dos mods
+  já ativados; se houver sobreposição (mesma roupa), mostra diálogo
+  nomeando o mod conflitante (instalar mesmo assim / cancelar).
+  Dependências que fornecem recursos diferentes não disparam o aviso
+  (verificado no par base+dependente conhecido: 0 sobreposição;
+  duplicado detecta os 51 recursos).
+- **Ativar/desativar sem apagar:** interruptor por mod; desativado
+  renomeia o par `_mod` para `.tiger.disabled`/`.nfo.disabled` (o jogo
+  não carrega), reativar restaura. Version/package de mods desativados
+  continuam reservados no cálculo do próximo install, então reativar
+  depois não colide com mods instalados enquanto estava desativado.
+- **Backup/restauração:** exporta todos os mods (ativados e
+  desativados, com manifesto de ordem/estado) num único
+  `rottr-mods-backup-AAAAMMDD-HHMM.zip` em Download; restaurar valida
+  o conteúdo (só arquivos `_mod` + manifesto), pede confirmação e
+  grava na pasta do jogo preservando estado e ordem.
+- **Ordem automática de dependências:** a fila é extraída e analisada
+  antes de instalar; referências externas dos arquivos do mod são
+  cruzadas com os recursos que cada mod da fila fornece, e
+  dependências instalam primeiro (ordem estável; ciclo mantém a ordem
+  escolhida e avisa no registro).
+- **Verificação da pasta do jogo:** antes de instalar/restaurar,
+  confere se é mesmo a pasta `game` (ROTTR.exe e/ou pares bigfile
+  .nfo/.tiger) e se há espaço livre suficiente (estimativa 2× o
+  tamanho dos mods + 64 MB), com erro claro e localizado. Aviso
+  também ao selecionar/restaurar a pasta.
+- **Informações e busca:** cada mod da lista mostra tamanho, data,
+  nº de coleções e de recursos, estado ativado/desativado; campo de
+  busca filtra a lista.
+- **Aviso de versão nova:** confere a release mais recente em
+  github.com/Unknown15u/rottr-mod-importer ao abrir e mostra faixa
+  discreta clicável se houver versão maior; offline = silêncio.
+  (Permissões INTERNET/ACCESS_NETWORK_STATE adicionadas.)
+- **Erros 100% localizados:** mensagens das camadas inferiores
+  (Core/AndroidFolders) passam pelo dicionário `Msg` PT-BR/EN
+  conforme o idioma do celular; sem texto em português hardcoded.
+- **Compartilhar registro:** botão no cartão do registro abre a
+  folha de compartilhamento do Android com o log da sessão.
+- Sem dependências novas; lógica de geração inalterada e verificada
+  na JVM com `-Xmx256m` (51/58 e 11/12, 50/26 coleções, 512/120 usos,
+  tamanhos idênticos às referências) + testes novos de localização,
+  ordenação, manifesto, ativar/desativar, informações e validação.

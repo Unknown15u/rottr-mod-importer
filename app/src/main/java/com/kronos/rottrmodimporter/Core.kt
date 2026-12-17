@@ -28,6 +28,80 @@ import java.util.zip.Inflater
  * + .nfo packages that the game loads on top of the original archives.
  */
 
+
+// ------------------------------------------------------------ localization
+//
+// Lower layers (Core/AndroidFolders) have no Android resources, so their
+// user-visible messages go through this tiny dictionary. MainActivity
+// sets the language from the phone locale on startup: Portuguese phones
+// get PT-BR, everything else English (same rule as the string resources).
+object Msg {
+    @Volatile var portuguese: Boolean = false
+
+    fun setLanguage(language: String?) {
+        portuguese = language?.lowercase()?.startsWith("pt") == true
+    }
+
+    private val table: Map<String, Pair<String, String>> = mapOf(
+        "incomplete_read" to ("Incomplete file read" to "Leitura incompleta do arquivo"),
+        "write_original_blocked" to ("Blocked attempt to write to an original game file" to "Tentativa de escrever em arquivo original do jogo bloqueada"),
+        "nfo_unknown_property" to ("Unrecognized .nfo property: %1\$s" to "Propriedade .nfo não reconhecida: %1\$s"),
+        "drm_version" to ("Only .drm version 22 files are supported (got %1\$d)" to "Só arquivos .drm versão 22 são suportados (veio %1\$d)"),
+        "cdrm_magic" to ("Invalid CDRM magic" to "Magic CDRM inválido"),
+        "part_not_found" to ("Archive part not found: %1\$s" to "Parte do arquivo não encontrada: %1\$s"),
+        "package_full" to ("No room for more files in the package" to "Não cabem mais arquivos no pacote"),
+        "file_not_found" to ("File not found: %1\$s" to "Arquivo não encontrado: %1\$s"),
+        "invalid_magic" to ("Invalid magic in %1\$s" to "Magic inválido em %1\$s"),
+        "archive_version" to ("Only version 4 archives are supported (%1\$s: %2\$d)" to "Só arquivos versão 4 são suportados (%1\$s: %2\$d)"),
+        "dds_invalid" to ("Invalid DDS file" to "Arquivo DDS inválido"),
+        "dds_format_unknown_named" to ("Unrecognized DDS format \"%1\$s\"" to "Formato DDS \"%1\$s\" não reconhecido"),
+        "dds_format_unknown" to ("Unrecognized DDS format" to "Formato DDS não reconhecido"),
+        "dds_format_unsupported" to ("Unsupported DDS format" to "Formato DDS não suportado"),
+        "texture_unreadable" to ("Original texture %1\$s (%2\$s) not readable; assumed %3\$s" to "Textura original %1\$s (%2\$s) não legível; assumido %3\$s"),
+        "external_refs_failed" to ("Failed to read external references of %1\$s: %2\$s" to "Falha ao ler referências externas de %1\$s: %2\$s"),
+        "scan_collections" to ("Scanning game collections: %1\$d of %2\$d…" to "Varrendo coleções do jogo: %1\$d de %2\$d…"),
+        "scan_collections_done" to ("Game collections scanned: %1\$d." to "Coleções do jogo varridas: %1\$d."),
+        "scan_done_organizing" to ("Game collections scanned: %1\$d. Organizing the index…" to "Coleções do jogo varridas: %1\$d. Organizando o índice…"),
+        "organizing_index" to ("Organizing the game index: %1\$d of %2\$d…" to "Organizando o índice do jogo: %1\$d de %2\$d…"),
+        "index_open_failed" to ("Failed to open the newly created game index" to "Falha ao abrir o índice do jogo recém-criado"),
+        "no_nfo" to ("No .nfo files found. Is this really the Rise of the Tomb Raider `game` folder?" to "Nenhum arquivo .nfo encontrado. Essa é mesmo a pasta `game` do Rise of the Tomb Raider?"),
+        "no_tiger" to ("No game .tiger files found in the selected folder." to "Nenhum arquivo .tiger do jogo encontrado na pasta escolhida."),
+        "load_archive" to ("Loading game files: %1\$d of %2\$d (%3\$s)…" to "Carregando arquivos do jogo: %1\$d de %2\$d (%3\$s)…"),
+        "checking_index" to ("Checking the saved game index…" to "Conferindo o índice guardado do jogo…"),
+        "index_reused" to ("Game index reused (%1\$d resources) — no scan needed." to "Índice do jogo reutilizado (%1\$d recursos) — sem varredura."),
+        "mapping_first_time" to ("Mapping where each game resource is used (first time; saved afterwards)…" to "Mapeando onde cada recurso do jogo é usado (primeira vez; depois fica guardado)…"),
+        "reading_installed_mod" to ("Reading installed mod: %1\$s…" to "Lendo mod já instalado: %1\$s…"),
+        "only_mods_removable" to ("Only mod files can be removed" to "Só arquivos de mod podem ser removidos"),
+        "only_mods_toggle" to ("Only mod files can be enabled/disabled" to "Só arquivos de mod podem ser ativados/desativados"),
+        "mod_target_exists" to ("A file named %1\$s already exists" to "Já existe um arquivo chamado %1\$s"),
+        "mod_source_missing" to ("Mod file not found: %1\$s" to "Arquivo de mod não encontrado: %1\$s"),
+        "rename_failed" to ("Could not rename %1\$s to %2\$s" to "Não consegui renomear %1\$s para %2\$s"),
+        "locate_resources" to ("Locating mod resources in the game…" to "Localizando os recursos do mod no jogo…"),
+        "locate_progress" to ("Locating mod resources: %1\$d of %2\$d…" to "Localizando recursos do mod: %1\$d de %2\$d…"),
+        "collect_external" to ("Collecting external references…" to "Coletando referências externas…"),
+        "collect_external_progress" to ("Collecting external references: %1\$d of %2\$d…" to "Coletando referências externas: %1\$d de %2\$d…"),
+        "generate_package" to ("Generating the mod package…" to "Gerando o pacote do mod…"),
+        "write_resources" to ("Writing resources: %1\$d of %2\$d…" to "Gravando recursos: %1\$d de %2\$d…"),
+        "cannot_read" to ("Could not read %1\$s" to "Não consegui ler %1\$s"),
+        "cannot_write" to ("Could not write %1\$s" to "Não consegui escrever %1\$s"),
+        "cannot_open" to ("Could not open %1\$s" to "Não consegui abrir %1\$s"),
+        "cannot_open_write" to ("Could not open %1\$s for writing" to "Não consegui abrir %1\$s para escrita"),
+        "cannot_create" to ("Could not create %1\$s in the selected folder" to "Não consegui criar %1\$s na pasta escolhida"),
+        "renamed_by_android" to ("Android renamed the file to %1\$s. Use Shizuku or choose another folder." to "O Android renomeou o arquivo para %1\$s. Use o Shizuku ou escolha outra pasta.")
+    )
+
+    operator fun get(key: String, vararg args: Any?): String {
+        val pair = table[key] ?: return key
+        val template = if (portuguese) pair.second else pair.first
+        return if (args.isEmpty()) template
+        else try {
+            String.format(template, *args)
+        } catch (e: Exception) {
+            template
+        }
+    }
+}
+
 const val MAGIC = 0x53464154
 const val CDRM_MAGIC = 0x4D524443
 const val MAX_CHUNK = 0x40000
@@ -159,7 +233,7 @@ class LocalRandomAccess(private val raf: RandomAccessFile) : RandomAccess {
         var done = 0
         while (done < len) {
             val n = channel.read(buf, pos + done)
-            if (n <= 0) throw IllegalStateException("Leitura incompleta do arquivo")
+            if (n <= 0) throw IllegalStateException(Msg["incomplete_read"])
             done += n
         }
         return buf.array()
@@ -180,10 +254,10 @@ class ReadOnlyRandomAccess(private val inner: RandomAccess) : RandomAccess {
     override fun length(): Long = inner.length()
     override fun readAt(pos: Long, len: Int): ByteArray = inner.readAt(pos, len)
     override fun writeAt(pos: Long, data: ByteArray): Unit =
-        throw IllegalStateException("Tentativa de escrever em arquivo original do jogo bloqueada")
+        throw IllegalStateException(Msg["write_original_blocked"])
 
     override fun truncate(len: Long): Unit =
-        throw IllegalStateException("Tentativa de escrever em arquivo original do jogo bloqueada")
+        throw IllegalStateException(Msg["write_original_blocked"])
 
     override fun close() = inner.close()
 }
@@ -205,6 +279,33 @@ interface GameFolder {
     fun file(name: String): GameFile?
     /** Create (or truncate) a file. Only ever used for _mod files. */
     fun create(name: String): GameFile
+
+    /** Free bytes on the volume holding this folder, or null if unknown. */
+    fun freeSpaceBytes(): Long? = null
+
+    /**
+     * Rename a file inside the folder. Default: streaming copy + delete
+     * (works everywhere); SAF/Shizuku/local override with a real rename.
+     * Only ever used for _mod files (enable/disable).
+     */
+    fun rename(oldName: String, newName: String): Boolean {
+        val src = file(oldName) ?: return false
+        if (file(newName) != null) return false
+        val dst = create(newName)
+        src.openRead().use { ra ->
+            dst.openReadWrite().use { out ->
+                out.truncate(0)
+                var pos = 0L
+                val total = ra.length()
+                while (pos < total) {
+                    val chunk = ra.readAt(pos, minOf(1024 * 1024, (total - pos).toInt()))
+                    out.writeAt(pos, chunk)
+                    pos += chunk.size
+                }
+            }
+        }
+        return src.delete()
+    }
 }
 
 class LocalGameFile(private val f: File) : GameFile {
@@ -232,6 +333,19 @@ class LocalGameFolder(private val dir: File) : GameFolder {
         val f = File(dir, name)
         if (!f.exists()) f.createNewFile()
         return LocalGameFile(f)
+    }
+
+    override fun freeSpaceBytes(): Long? = try {
+        dir.usableSpace
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun rename(oldName: String, newName: String): Boolean {
+        val src = File(dir, oldName)
+        val dst = File(dir, newName)
+        if (!src.exists() || dst.exists()) return false
+        return src.renameTo(dst)
     }
 }
 
@@ -343,7 +457,7 @@ class ArchiveMetaData(val fileName: String) {
                     "bigfile" -> md.bigfile = value != 0
                     "mount" -> md.mount = value != 0
                     "unmount" -> md.unmount = value != 0
-                    else -> throw IllegalArgumentException("Propriedade .nfo não reconhecida: $key")
+                    else -> throw IllegalArgumentException(Msg["nfo_unknown_property", key])
                 }
                 i += 2
             }
@@ -429,7 +543,7 @@ class ResourceCollection(val nameHash: Int, val locale: Long, data: ByteArray) {
         flags = r.intAt(20)
         val numResources = r.intAt(24)
         mainResourceIndex = r.intAt(28)
-        if (version != 22) throw IllegalArgumentException("Só arquivos .drm versão 22 são suportados (veio $version)")
+        if (version != 22) throw IllegalArgumentException(Msg["drm_version", version])
         var pos = 32
         repeat(numResources) {
             identifications.add(
@@ -604,7 +718,7 @@ fun decompressBlob(data: ByteArray): ByteArray {
     val r = LeReader(data)
     val magic = r.intAt(0)
     val numChunks = r.intAt(8)
-    if (magic != CDRM_MAGIC) throw IllegalArgumentException("Magic CDRM inválido")
+    if (magic != CDRM_MAGIC) throw IllegalArgumentException(Msg["cdrm_magic"])
     var chunkOffset = (16 + 8 * numChunks + 0xF) and 0xF.inv()
     val out = ByteArrayOutputStream()
     var pos = 16
@@ -658,7 +772,7 @@ class Archive(
                 streams = mutableListOf()
                 for (i in 0 until numParts) {
                     val gf = folder.file(partName(i))
-                        ?: throw IllegalStateException("Parte do arquivo não encontrada: ${partName(i)}")
+                        ?: throw IllegalStateException(Msg["part_not_found", partName(i)])
                     // Only mod archives are ever opened writable.
                     streams!!.add(if (modName != null) gf.openReadWrite() else ReadOnlyRandomAccess(gf.openRead()))
                 }
@@ -696,7 +810,7 @@ class Archive(
     }
 
     fun addFile(nameHash: Int, locale: Long, data: ByteArray): FileDesc {
-        if (files.size == maxFiles) throw IllegalStateException("Não cabem mais arquivos no pacote")
+        if (files.size == maxFiles) throw IllegalStateException(Msg["package_full"])
         val stream = openStreams.last()
         var end = stream.length()
         val pad = ((0x10 - (end % 0x10)) % 0x10).toInt()
@@ -818,7 +932,7 @@ class Archive(
         ): Archive {
             val arch = Archive(folder, baseName, metadata, hashLookup)
             val gf = folder.file(baseName)
-                ?: throw IllegalStateException("Arquivo não encontrado: $baseName")
+                ?: throw IllegalStateException(Msg["file_not_found", baseName])
             gf.openRead().use { stream ->
                 val header = LeReader(stream.readAt(0, 20))
                 val magic = header.intAt(0)
@@ -826,8 +940,8 @@ class Archive(
                 val numParts = header.intAt(8)
                 val numFiles = header.intAt(12)
                 val archiveId = header.intAt(16)
-                if (magic != MAGIC) throw IllegalArgumentException("Magic inválido em $baseName")
-                if (version != 4) throw IllegalArgumentException("Só arquivos versão 4 são suportados ($baseName: $version)")
+                if (magic != MAGIC) throw IllegalArgumentException(Msg["invalid_magic", baseName])
+                if (version != 4) throw IllegalArgumentException(Msg["archive_version", baseName, version])
                 arch.numParts = numParts
                 arch.maxFiles = numFiles
                 arch.id = archiveId
@@ -1116,7 +1230,7 @@ class ResourceUsageCache(
         }
         val total = collectionFiles.size
         progress.report(Stages.SCAN, 0, total.toLong(),
-            "Varrendo coleções do jogo: 0 de $total…")
+            Msg["scan_collections", 0, total])
         val threads = minOf(2, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
         val pool = Executors.newFixedThreadPool(threads)
         val parsed = AtomicInteger(0)
@@ -1139,7 +1253,7 @@ class ResourceUsageCache(
                         val n = parsed.incrementAndGet()
                         if (n % 100 == 0 || n == total) {
                             progress.report(Stages.SCAN, n.toLong(), total.toLong(),
-                                "Varrendo coleções do jogo: $n de $total…")
+                                Msg["scan_collections", n, total])
                         }
                         collection
                     })
@@ -1155,7 +1269,7 @@ class ResourceUsageCache(
             pool.shutdown()
         }
         progress.report(Stages.SCAN, total.toLong(), total.toLong(),
-            "Coleções do jogo varridas: $total.")
+            Msg["scan_collections_done", total])
         return total
     }
 
@@ -1320,7 +1434,7 @@ private val REGULAR_MAP = SRGB_MAP.entries.associate { (k, v) -> v to k }
 
 fun ddsToCdcTexture(data: ByteArray, originalFormat: Int): ByteArray {
     val r = LeReader(data)
-    if (r.intAt(0) != 0x20534444) throw IllegalArgumentException("Arquivo DDS inválido")
+    if (r.intAt(0) != 0x20534444) throw IllegalArgumentException(Msg["dds_invalid"])
     fun field(i: Int) = r.intAt(4 + i * 4)
     val height = field(2)
     val width = field(3)
@@ -1349,7 +1463,7 @@ fun ddsToCdcTexture(data: ByteArray, originalFormat: Int): ByteArray {
                 "DXT1" to 71, "DXT3" to 74, "DXT5" to 77, "BC4U" to 80,
                 "ATI1" to 80, "BC5U" to 83
             )[fourccStr] ?: 0
-            if (fmt == 0) throw IllegalArgumentException("Formato DDS \"$fourccStr\" não reconhecido")
+            if (fmt == 0) throw IllegalArgumentException(Msg["dds_format_unknown_named", fourccStr])
         }
     } else if (pfFlags and 0x40 != 0) { // RGB
         fmt = when {
@@ -1357,10 +1471,10 @@ fun ddsToCdcTexture(data: ByteArray, originalFormat: Int): ByteArray {
             bitCount == 16 && rMask == 0x00FF && gMask == 0xFF00 -> 49
             bitCount == 32 && bMask == 0xFF && gMask == 0xFF00 &&
                 rMask == 0xFF0000 && aMask == 0xFF000000.toInt() -> 87
-            else -> throw IllegalArgumentException("Formato DDS não reconhecido")
+            else -> throw IllegalArgumentException(Msg["dds_format_unknown"])
         }
     }
-    if (fmt == 0) throw IllegalArgumentException("Formato DDS não suportado")
+    if (fmt == 0) throw IllegalArgumentException(Msg["dds_format_unsupported"])
     if (originalFormat in REGULAR_MAP) fmt = SRGB_MAP[fmt] ?: fmt
     val texData = data.copyOfRange(pos, data.size)
     val w = LeWriter()
@@ -1485,8 +1599,8 @@ class FolderModPackage(
                     .any { it in stem }
                 if (!linear) originalFormat = 72
                 report?.warnings?.add(
-                    "Textura original $resourceKey ($stem) não legível; " +
-                        "assumido ${if (linear) "linear" else "sRGB"}"
+                    Msg["texture_unreadable", resourceKey, stem,
+                        if (linear) "linear" else "sRGB"]
                 )
             }
             data = ddsToCdcTexture(data, originalFormat)
@@ -1558,7 +1672,7 @@ class ModInstaller(
         val modArchives = archiveSet.archives.values.filter { it.modName != null }
         for (arch in modArchives) fullCache.addArchive(arch, archiveSet)
 
-        progress.report(Stages.LOCATE, 0, modPackage.resources.size.toLong(), "Localizando os recursos do mod no jogo…")
+        progress.report(Stages.LOCATE, 0, modPackage.resources.size.toLong(), Msg["locate_resources"])
         val modResourceKeys = ResourceKeyLookup(modPackage.resources.keys)
         val modResourceUsages = LinkedHashMap<ResourceKey, List<Pair<FileDesc, Int>>>()
         val notFound = mutableListOf<ResourceKey>()
@@ -1567,7 +1681,7 @@ class ModInstaller(
             located++
             if (located % 10 == 0) progress.report(
                 Stages.LOCATE, located.toLong(), modPackage.resources.size.toLong(),
-                "Localizando recursos do mod: $located de ${modPackage.resources.size}…"
+                Msg["locate_progress", located, modPackage.resources.size]
             )
             val usages = if (key.locale == FULL_LOCALE) {
                 fullCache.getUsagesByTypeId(archiveSet, key.type, key.id)
@@ -1597,12 +1711,12 @@ class ModInstaller(
                 .toMutableList()
         }
 
-        progress.report(Stages.EXTERNAL, 0, 0, "Coletando referências externas…")
+        progress.report(Stages.EXTERNAL, 0, 0, Msg["collect_external"])
         val resourcesToAdd = getResourcesToAdd(modPackage, modResourceKeys, fullCache, report, progress)
         addResourcesToCollections(modCollections, collectionItems, resourcesToAdd, fullCache, report)
 
         val maxFiles = modCollections.size + modPackage.files.size
-        progress.report(Stages.GENERATE, 0, 0, "Gerando o pacote do mod…")
+        progress.report(Stages.GENERATE, 0, 0, Msg["generate_package"])
         val archive = archiveSet.createModArchive(modPackage.name, maxFiles, version, archiveId)
         try {
             val replaced = addResourcesToArchive(archive, modPackage, collectionItems, progress)
@@ -1632,7 +1746,7 @@ class ModInstaller(
             done++
             if (done % 5 == 0 || done == keys.size) progress.report(
                 Stages.EXTERNAL, done.toLong(), keys.size.toLong(),
-                "Coletando referências externas: $done de ${keys.size}…"
+                Msg["collect_external_progress", done, keys.size]
             )
             val external = LinkedHashSet<ResourceKey>()
             collectExternal(modPackage, modResourceKeys, modKey, external, fullCache, report)
@@ -1673,7 +1787,7 @@ class ModInstaller(
             externalMemo[memoKey] = keys
             keys
         } catch (e: Exception) {
-            report.warnings.add("Falha ao ler referências externas de $resourceKey: ${e.message}")
+            report.warnings.add(Msg["external_refs_failed", resourceKey, e.message])
             return
         }
         for (externalKey in externalKeys) {
@@ -1771,7 +1885,7 @@ class ModInstaller(
             written++
             if (written % 5 == 0 || written == total) progress.report(
                 Stages.WRITE, written.toLong(), total.toLong(),
-                "Gravando recursos: $written de $total…"
+                Msg["write_resources", written, total]
             )
         }
         return written
@@ -2149,7 +2263,7 @@ private class DiskIndexBuilder(private val dir: File) {
             written++
             if (written % 500_000L == 0L) {
                 progress.report(Stages.SCAN, written, totalRecords,
-                    "Organizando o índice do jogo: $written de $totalRecords…")
+                    Msg["organizing_index", written, totalRecords])
             }
             if (r.advance()) unsignedHeap.add(r)
         }
@@ -2171,7 +2285,7 @@ private fun buildDiskUsageIndex(
     }
     val total = collectionFiles.size
     progress.report(Stages.SCAN, 0, total.toLong(),
-        "Varrendo coleções do jogo: 0 de $total…")
+        Msg["scan_collections", 0, total])
     val dir = cacheFile.parentFile ?: File(".")
     dir.mkdirs()
     val builder = DiskIndexBuilder(dir)
@@ -2211,7 +2325,7 @@ private fun buildDiskUsageIndex(
                     val n = parsed.incrementAndGet()
                     if (n % 100 == 0 || n == total) {
                         progress.report(Stages.SCAN, n.toLong(), total.toLong(),
-                            "Varrendo coleções do jogo: $n de $total…")
+                            Msg["scan_collections", n, total])
                     }
                     data
                 })
@@ -2253,7 +2367,7 @@ private fun buildDiskUsageIndex(
         pool.shutdown()
     }
     progress.report(Stages.SCAN, total.toLong(), total.toLong(),
-        "Coleções do jogo varridas: $total. Organizando o índice…")
+        Msg["scan_done_organizing", total])
     val tmp = File(dir, cacheFile.name + ".tmp")
     builder.finish(
         tmp,
@@ -2266,7 +2380,7 @@ private fun buildDiskUsageIndex(
         tmp.delete()
     }
     val index = DiskUsageIndex.open(cacheFile, fingerprint)
-        ?: throw IllegalStateException("Falha ao abrir o índice do jogo recém-criado")
+        ?: throw IllegalStateException(Msg["index_open_failed"])
     return ResourceUsageCache(diskIndex = index)
 }
 
@@ -2289,7 +2403,7 @@ fun loadGameFolder(
     val nfoFiles = allFiles.filter { it.name.endsWith(".nfo") }.sortedBy { it.name }
     if (nfoFiles.isEmpty()) {
         throw IllegalStateException(
-            "Nenhum arquivo .nfo encontrado. Essa é mesmo a pasta `game` do Rise of the Tomb Raider?"
+            Msg["no_nfo"]
         )
     }
     for (nfo in nfoFiles) {
@@ -2303,7 +2417,7 @@ fun loadGameFolder(
         if (tigerName in byName) toOpen.add(tigerName to metadata)
     }
     if (toOpen.isEmpty()) {
-        throw IllegalStateException("Nenhum arquivo .tiger do jogo encontrado na pasta escolhida.")
+        throw IllegalStateException(Msg["no_tiger"])
     }
     // Open archive headers/tables in parallel (each is a few SAF reads).
     val opened = AtomicInteger(0)
@@ -2316,7 +2430,7 @@ fun loadGameFolder(
                 val arch = Archive.open(folder, tigerName, metadata, hashLookup)
                 val n = opened.incrementAndGet()
                 progress.report(Stages.LOAD, n.toLong(), toOpen.size.toLong(),
-                    "Carregando arquivos do jogo: $n de ${toOpen.size} ($tigerName)…")
+                    Msg["load_archive", n, toOpen.size, tigerName])
                 arch
             })
         }
@@ -2340,55 +2454,446 @@ fun loadGameFolder(
     val effectiveCacheFile = cacheFile ?: File.createTempFile("usage-index", ".bin")
         .apply { deleteOnExit() }
     val fingerprint = baseFingerprint(folder, baseArchives)
-    progress.report(Stages.SCAN, 0, 0, "Conferindo o índice guardado do jogo…")
+    progress.report(Stages.SCAN, 0, 0, Msg["checking_index"])
     var baseCache: ResourceUsageCache? = DiskUsageIndex.open(effectiveCacheFile, fingerprint)
         ?.let { ResourceUsageCache(diskIndex = it) }
     if (baseCache != null) {
         progress.report(Stages.SCAN, 1, 1,
-            "Índice do jogo reutilizado (${baseCache.indexedResourceCount()} recursos) — sem varredura.")
+            Msg["index_reused", baseCache.indexedResourceCount()])
     } else {
         progress.report(Stages.SCAN, 0, 0,
-            "Mapeando onde cada recurso do jogo é usado (primeira vez; depois fica guardado)…")
+            Msg["mapping_first_time"])
         baseCache = buildDiskUsageIndex(baseSet, effectiveCacheFile, fingerprint, progress)
     }
     val usageCache = ResourceUsageCache(baseCache)
     for ((i, arch) in modArchives.withIndex()) {
         progress.report(Stages.SCAN, (i + 1).toLong(), modArchives.size.toLong(),
-            "Lendo mod já instalado: ${arch.modName}…")
+            Msg["reading_installed_mod", arch.modName])
         usageCache.addArchive(arch, archiveSet)
     }
-    val nextVersion = (metadatas.maxOfOrNull { it.version } ?: 0) + 1
-    val nextPackageId = (metadatas.maxOfOrNull { maxOf(it.packageId, it.dlcIndex) } ?: 0) + 1
+    // Disabled mods (.nfo.disabled) are not loaded, but their
+    // version/package must stay reserved: re-enabling one later must
+    // not collide with a mod installed while it was disabled.
+    val disabledMetadatas = allFiles
+        .filter { it.name.startsWith("bigfile._mod.") && it.name.endsWith(".nfo.disabled") }
+        .mapNotNull { f ->
+            try {
+                ArchiveMetaData.parse(f.name.removeSuffix(".disabled"), f.readText())
+            } catch (e: Exception) {
+                null
+            }
+        }
+    val allMetadatas = metadatas + disabledMetadatas
+    val nextVersion = (allMetadatas.maxOfOrNull { it.version } ?: 0) + 1
+    val nextPackageId = (allMetadatas.maxOfOrNull { maxOf(it.packageId, it.dlcIndex) } ?: 0) + 1
     return LoadedGame(archiveSet, usageCache, metadatas, nextVersion, nextPackageId)
 }
 
-/** Installed mods = bigfile._mod.*.000.000.tiger files in the folder. */
-fun listInstalledMods(folder: GameFolder): List<Pair<String, String>> {
-    // returns (mod display name, tiger file name)
-    val result = mutableListOf<Pair<String, String>>()
-    for (f in folder.list().sortedBy { it.name }) {
-        if (f.name.startsWith("bigfile._mod.") && f.name.endsWith(".000.000.tiger")) {
-            val nfoName = f.name.removeSuffix(".tiger") + ".nfo"
-            var display = f.name.removePrefix("bigfile._mod.").removeSuffix(".000.000.tiger")
-            val nfo = folder.file(nfoName)
-            if (nfo != null) {
-                try {
-                    val md = ArchiveMetaData.parse(nfoName, nfo.readText())
-                    if (md.modName != null) display = md.modName!!
-                } catch (e: Exception) {
-                    // keep file-derived name
-                }
-            }
-            result.add(display to f.name)
-        }
-    }
-    return result
+
+// ------------------------------------------------------------ installed mods (info / enable / backup)
+
+/** Suffix that takes a mod out of the game without deleting it. */
+const val DISABLED_SUFFIX = ".disabled"
+
+fun isModTigerName(name: String): Boolean =
+    name.startsWith("bigfile._mod.") && name.endsWith(".000.000.tiger")
+
+fun isModFileName(name: String): Boolean {
+    val base = name.removeSuffix(DISABLED_SUFFIX)
+    return base.startsWith("bigfile._mod.") &&
+        (base.endsWith(".000.000.tiger") || base.endsWith(".000.000.nfo")) &&
+        '/' !in name && '\\' !in name && ".." !in name
 }
 
-fun removeInstalledMod(folder: GameFolder, tigerName: String) {
-    require(tigerName.startsWith("bigfile._mod.") && tigerName.endsWith(".tiger")) {
-        "Só arquivos de mod podem ser removidos"
+class InstalledModInfo(
+    val displayName: String,
+    /** Enabled-form tiger name (never carries the .disabled suffix). */
+    val tigerName: String,
+    val enabled: Boolean,
+    val sizeBytes: Long,
+    val lastModified: Long,
+    val version: Int,
+    val packageId: Int,
+    /** .drm collections copied into the mod package (-1 = unknown). */
+    val collections: Int,
+    /** Resource descriptors inside those collections (-1 = unknown). */
+    val resources: Int
+) {
+    val nfoName: String get() = tigerName.removeSuffix(".tiger") + ".nfo"
+    fun fileName(enabledForm: Boolean): String =
+        if (enabledForm) tigerName else tigerName + DISABLED_SUFFIX
+}
+
+/**
+ * Count collections/resources inside a mod .tiger by parsing its file
+ * table and each collection blob. Mod packages are small next to the
+ * game archives, and blobs are read one at a time (bounded memory).
+ * Returns (-1, -1) when the package cannot be parsed.
+ */
+fun countModContents(folder: GameFolder, tigerName: String): Pair<Int, Int> {
+    val gf = folder.file(tigerName) ?: return -1 to -1
+    return try {
+        gf.openRead().use { stream ->
+            val header = LeReader(stream.readAt(0, 20))
+            if (header.intAt(0) != MAGIC || header.intAt(4) != 4) return -1 to -1
+            val numFiles = header.intAt(12)
+            if (numFiles < 0 || numFiles > 100_000) return -1 to -1
+            val table = LeReader(stream.readAt(0x34, numFiles * 24))
+            var collections = 0
+            var resources = 0
+            for (i in 0 until numFiles) {
+                val o = i * 24
+                val nameHash = table.intAt(o)
+                val locale = (0xFFFFFFFFL shl 32) or
+                    (table.intAt(o + 4).toLong() and 0xFFFFFFFFL)
+                val length = table.intAt(o + 8)
+                val offset = table.intAt(o + 20)
+                if (length <= 0 || length > 64 * 1024 * 1024) continue
+                val raw = try {
+                    stream.readAt(offset.toLong(), length)
+                } catch (e: Exception) {
+                    continue
+                }
+                val data = if (raw.size >= 4 && LeReader(raw).intAt(0) == CDRM_MAGIC) {
+                    try { decompressBlob(raw) } catch (e: Exception) { continue }
+                } else raw
+                val collection = try {
+                    ResourceCollection(nameHash, locale, data)
+                } catch (e: Exception) {
+                    continue // plain file inside the package, not a collection
+                }
+                collections++
+                resources += collection.identifications.size
+            }
+            collections to resources
+        }
+    } catch (e: Exception) {
+        -1 to -1
     }
-    folder.file(tigerName)?.delete()
-    folder.file(tigerName.removeSuffix(".tiger") + ".nfo")?.delete()
+}
+
+/** All mods in the folder, enabled and disabled, with display info. */
+fun listInstalledModInfos(folder: GameFolder): List<InstalledModInfo> {
+    val byName = folder.list().associateBy { it.name }
+    val result = mutableListOf<InstalledModInfo>()
+    for (f in byName.values.sortedBy { it.name }) {
+        val enabled = isModTigerName(f.name)
+        val disabled = f.name.endsWith(DISABLED_SUFFIX) &&
+            isModTigerName(f.name.removeSuffix(DISABLED_SUFFIX))
+        if (!enabled && !disabled) continue
+        val tigerName = f.name.removeSuffix(DISABLED_SUFFIX)
+        val nfoName = tigerName.removeSuffix(".tiger") + ".nfo"
+        val nfoFile = byName[nfoName] ?: byName[nfoName + DISABLED_SUFFIX]
+        var display = tigerName.removePrefix("bigfile._mod.")
+            .removeSuffix(".000.000.tiger")
+        var version = 0
+        var packageId = 0
+        if (nfoFile != null) {
+            try {
+                val md = ArchiveMetaData.parse(nfoName, nfoFile.readText())
+                if (md.modName != null) display = md.modName!!
+                version = md.version
+                packageId = md.packageId
+            } catch (e: Exception) {
+                // keep file-derived name
+            }
+        }
+        val (collections, resources) = countModContents(folder, f.name)
+        result.add(
+            InstalledModInfo(
+                displayName = display,
+                tigerName = tigerName,
+                enabled = enabled,
+                sizeBytes = f.length() + (nfoFile?.length() ?: 0),
+                lastModified = maxOf(f.lastModified(), nfoFile?.lastModified() ?: 0),
+                version = version,
+                packageId = packageId,
+                collections = collections,
+                resources = resources
+            )
+        )
+    }
+    // Load order in the game: version, then package.
+    return result.sortedWith(compareBy({ it.version }, { it.packageId }, { it.displayName.lowercase() }))
+}
+
+/** Installed (enabled) mods = bigfile._mod.*.000.000.tiger files. */
+fun listInstalledMods(folder: GameFolder): List<Pair<String, String>> =
+    listInstalledModInfos(folder).filter { it.enabled }
+        .map { it.displayName to it.tigerName }
+
+fun removeInstalledMod(folder: GameFolder, tigerName: String) {
+    val base = tigerName.removeSuffix(DISABLED_SUFFIX)
+    require(isModTigerName(base)) { Msg["only_mods_removable"] }
+    folder.file(base)?.delete()
+    folder.file(base + DISABLED_SUFFIX)?.delete()
+    val nfo = base.removeSuffix(".tiger") + ".nfo"
+    folder.file(nfo)?.delete()
+    folder.file(nfo + DISABLED_SUFFIX)?.delete()
+}
+
+/**
+ * Enable/disable a mod without deleting it: the _mod .tiger/.nfo pair
+ * is renamed with/without the .disabled suffix, which the game does
+ * not load. Version/package stay in the .nfo untouched, and
+ * loadGameFolder reserves disabled mods' version/package, so
+ * re-enabling later cannot collide with newer installs.
+ */
+fun setModEnabled(folder: GameFolder, tigerName: String, enabled: Boolean) {
+    val base = tigerName.removeSuffix(DISABLED_SUFFIX)
+    require(isModTigerName(base)) { Msg["only_mods_toggle"] }
+    val nfo = base.removeSuffix(".tiger") + ".nfo"
+    val pairs = listOf(base, nfo).map { name ->
+        if (enabled) name + DISABLED_SUFFIX to name else name to name + DISABLED_SUFFIX
+    }
+    // Validate everything before touching anything.
+    for ((src, dst) in pairs) {
+        if (folder.file(src) == null && src == pairs[0].first) {
+            throw IllegalStateException(Msg["mod_source_missing", src])
+        }
+        if (folder.file(dst) != null) {
+            throw IllegalStateException(Msg["mod_target_exists", dst])
+        }
+    }
+    val done = mutableListOf<Pair<String, String>>()
+    try {
+        for ((src, dst) in pairs) {
+            if (folder.file(src) == null) continue // missing .nfo: tiger alone decides
+            if (!folder.rename(src, dst)) {
+                throw IllegalStateException(Msg["rename_failed", src, dst])
+            }
+            done.add(src to dst)
+        }
+    } catch (e: Exception) {
+        // Roll back so the pair never ends up half-renamed.
+        for ((src, dst) in done.asReversed()) {
+            try { folder.rename(dst, src) } catch (_: Exception) { }
+        }
+        throw e
+    }
+}
+
+// ------------------------------------------------------------ game folder validation
+
+enum class FolderProblem { NONE, NOT_GAME_FOLDER, LOW_SPACE }
+
+class FolderCheck(
+    val problem: FolderProblem,
+    val archivePairs: Int,
+    val hasExe: Boolean,
+    val freeBytes: Long?,
+    val requiredBytes: Long
+) {
+    val ok: Boolean get() = problem == FolderProblem.NONE
+}
+
+/**
+ * Validate that [folder] really is the ROTTR `game` folder and has room
+ * for [requiredBytes] more. Accepts ROTTR.exe and/or several
+ * bigfile .nfo/.tiger pairs (some copies may lack the exe). Free space
+ * is only enforced when the folder can report it.
+ */
+fun validateGameFolder(folder: GameFolder, requiredBytes: Long = 0): FolderCheck {
+    val names = folder.list().map { it.name }.toSet()
+    val hasExe = names.any { it.equals("ROTTR.exe", ignoreCase = true) }
+    val pairs = names.count { name ->
+        name.startsWith("bigfile.") && name.endsWith(".nfo") &&
+            !name.startsWith("bigfile._mod.") &&
+            (name.removeSuffix(".nfo") + ".tiger") in names
+    }
+    val free = folder.freeSpaceBytes()
+    val problem = when {
+        !hasExe && pairs < 3 -> FolderProblem.NOT_GAME_FOLDER
+        free != null && requiredBytes > 0 && free < requiredBytes ->
+            FolderProblem.LOW_SPACE
+        else -> FolderProblem.NONE
+    }
+    return FolderCheck(problem, pairs, hasExe, free, requiredBytes)
+}
+
+// ------------------------------------------------------------ conflict detection
+
+class ModConflict(
+    val displayName: String,
+    val tigerName: String,
+    val sharedResources: Int,
+    val sample: List<String>
+)
+
+/** Resource keys (type to id) whose data actually lives in [archive]. */
+fun ownedResourceKeys(archive: Archive): Set<Pair<Int, Int>> {
+    val owned = HashSet<Pair<Int, Int>>()
+    for (fileDesc in archive.files) {
+        val collection = archive.getResourceCollection(fileDesc) ?: continue
+        for (resource in collection.resources) {
+            if (resource.archiveId == archive.id &&
+                resource.archiveSubId == archive.subId && resource.enabled
+            ) {
+                owned.add(resource.type to resource.id)
+            }
+        }
+    }
+    return owned
+}
+
+/**
+ * Enabled installed mods that replace some of the same resources as a
+ * mod about to be installed ([newKeys] = type to id). Two mods replacing
+ * the same outfit resources fight each other in game (the later one
+ * wins, sometimes with glitches), so the UI warns before installing.
+ * [excludeTigerName] skips the same-name mod being replaced.
+ */
+fun findConflicts(
+    archiveSet: ArchiveSet,
+    newKeys: Set<Pair<Int, Int>>,
+    excludeTigerName: String? = null
+): List<ModConflict> {
+    if (newKeys.isEmpty()) return emptyList()
+    val conflicts = mutableListOf<ModConflict>()
+    for (arch in archiveSet.sortedArchives()) {
+        val modName = arch.modName ?: continue
+        if (arch.baseName == excludeTigerName) continue
+        val shared = ownedResourceKeys(arch).intersect(newKeys)
+        if (shared.isNotEmpty()) {
+            conflicts.add(
+                ModConflict(
+                    displayName = modName,
+                    tigerName = arch.baseName,
+                    sharedResources = shared.size,
+                    sample = shared.take(5).map { (type, id) ->
+                        "${TYPE_NAMES[type] ?: type}:$id"
+                    }
+                )
+            )
+        }
+    }
+    return conflicts
+}
+
+// ------------------------------------------------------------ dependency ordering
+
+class QueueModInfo(
+    val name: String,
+    /** Resources this mod provides (type to id). */
+    val provides: Set<Pair<Int, Int>>,
+    /** Resources this mod references from elsewhere (type to id). */
+    val references: Set<Pair<Int, Int>>
+)
+
+class QueueOrder(
+    /** Indices into the original list, in install order. */
+    val order: List<Int>,
+    /** (dependency index, dependent index) edges that were applied. */
+    val edges: List<Pair<Int, Int>>,
+    /** True when a cycle forced keeping the original relative order. */
+    val hadCycle: Boolean
+)
+
+/**
+ * Order a multi-mod queue so dependencies install first: if mod B
+ * references resources that only mod A in the queue provides (and B
+ * does not provide them itself), A goes before B. Stable: mods without
+ * edges keep the order the user picked. Cycles keep original order.
+ */
+fun orderByDependencies(mods: List<QueueModInfo>): QueueOrder {
+    val edges = mutableListOf<Pair<Int, Int>>()
+    for (b in mods.indices) {
+        val needed = mods[b].references - mods[b].provides
+        if (needed.isEmpty()) continue
+        for (a in mods.indices) {
+            if (a == b) continue
+            if (mods[a].provides.intersect(needed).isNotEmpty()) {
+                edges.add(a to b)
+            }
+        }
+    }
+    val indegree = IntArray(mods.size)
+    val outgoing = Array(mods.size) { mutableListOf<Int>() }
+    for ((a, b) in edges) {
+        outgoing[a].add(b)
+        indegree[b]++
+    }
+    val remaining = mods.indices.toMutableSet()
+    val order = mutableListOf<Int>()
+    while (remaining.isNotEmpty()) {
+        val next = remaining.filter { indegree[it] == 0 }.minOrNull()
+            ?: break // cycle among the rest
+        remaining.remove(next)
+        order.add(next)
+        for (b in outgoing[next]) indegree[b]--
+    }
+    val hadCycle = remaining.isNotEmpty()
+    if (hadCycle) order.addAll(remaining.sorted())
+    return QueueOrder(order, edges, hadCycle)
+}
+
+// ------------------------------------------------------------ backup manifest
+
+class BackupEntry(
+    val order: Int,
+    val enabled: Boolean,
+    val version: Int,
+    val packageId: Int,
+    val tigerName: String,
+    val displayName: String
+)
+
+const val BACKUP_MANIFEST_NAME = "rottr-mods-backup-manifest.tsv"
+
+/** Tab-separated manifest stored inside the backup zip. */
+fun backupManifest(mods: List<InstalledModInfo>): String {
+    val sb = StringBuilder()
+    sb.append("# ROTTR Mod Importer backup v1\n")
+    for ((i, mod) in mods.withIndex()) {
+        val display = java.net.URLEncoder.encode(mod.displayName, "UTF-8")
+        sb.append(
+            "$i\t${if (mod.enabled) 1 else 0}\t${mod.version}\t${mod.packageId}\t" +
+                "${mod.tigerName}\t$display\n"
+        )
+    }
+    return sb.toString()
+}
+
+fun parseBackupManifest(text: String): List<BackupEntry> {
+    val result = mutableListOf<BackupEntry>()
+    for (line in text.lines()) {
+        if (line.isBlank() || line.startsWith("#")) continue
+        val parts = line.split("\t")
+        if (parts.size < 6) continue
+        val tiger = parts[4]
+        if (!isModTigerName(tiger)) continue
+        result.add(
+            BackupEntry(
+                order = parts[0].toIntOrNull() ?: result.size,
+                enabled = parts[1] == "1",
+                version = parts[2].toIntOrNull() ?: 0,
+                packageId = parts[3].toIntOrNull() ?: 0,
+                tigerName = tiger,
+                displayName = try {
+                    java.net.URLDecoder.decode(parts[5], "UTF-8")
+                } catch (e: Exception) {
+                    parts[5]
+                }
+            )
+        )
+    }
+    return result.sortedBy { it.order }
+}
+
+// ------------------------------------------------------------ version compare
+
+/** True when [latest] (e.g. "v1.7" or "1.7.1") is newer than [current]. */
+fun isNewerVersion(latest: String, current: String): Boolean {
+    fun parts(v: String): List<Int> =
+        v.trim().removePrefix("v").removePrefix("V")
+            .split('.', '-', '_')
+            .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+    val a = parts(latest)
+    val b = parts(current)
+    for (i in 0 until maxOf(a.size, b.size)) {
+        val x = a.getOrElse(i) { 0 }
+        val y = b.getOrElse(i) { 0 }
+        if (x != y) return x > y
+    }
+    return false
 }

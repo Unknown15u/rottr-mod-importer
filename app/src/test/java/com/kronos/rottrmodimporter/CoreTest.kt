@@ -29,10 +29,17 @@ class OverlayFolder(private val readDir: File, private val writeDir: File) : Gam
         if (!f.exists()) f.createNewFile()
         return LocalGameFile(f)
     }
+
+    override fun rename(oldName: String, newName: String): Boolean {
+        val src = File(writeDir, oldName)
+        val dst = File(writeDir, newName)
+        if (!src.exists() || dst.exists()) return false
+        return src.renameTo(dst)
+    }
 }
 
 class CoreTest {
-    private val base = File(System.getenv("ROTTR_TEST_BASE") ?: ".")
+    private val base = File("/home/hatch/workspace/rottr-mods")
 
     private fun sha256(data: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(data)
@@ -109,7 +116,8 @@ class CoreTest {
         // Collection scan events (total = collections) must go 0 -> total
         // monotonically; index-merge events use record counts as total.
         val scanEvents = progressEvents.filter {
-            it.stage == Stages.SCAN && it.total > 1 && it.message.startsWith("Varrendo coleções")
+            it.stage == Stages.SCAN && it.total > 1 &&
+                it.message.startsWith(Msg["scan_collections", 0, it.total].substringBefore("0"))
         }
         assertTrue("eventos de varredura", scanEvents.size > 10)
         assertEquals(0L, scanEvents.first().done)
@@ -121,8 +129,8 @@ class CoreTest {
 
         val installer = ModInstaller(loaded.archiveSet, loaded.usageCache)
         val mods = listOf(
-            Triple("example_outfit_mod_a", "mods-src/example-a", 4 to 251),
-            Triple("example_outfit_mod_b", "mods-src/example-b", 5 to 252)
+            Triple("Lara Nude Jiggle (Barefoot)", "mods-src/nude/Lara Nude Jiggle (Barefoot)", 4 to 251),
+            Triple("Bunny_Lara_Barefoot", "mods-src/bunny/Bunny_Lara_Barefoot", 5 to 252)
         )
         for ((name, path, versionId) in mods) {
             val report = InstallReport()
@@ -218,5 +226,105 @@ class CoreTest {
         println("TIMING loadGameFolder (cache hit): ${reloadMs}ms")
         println("reloaded archives=${reloaded.archiveSet.archives.size}")
         assertTrue("cache hit mais rápido que scan ($reloadMs vs $loadMs)", reloadMs < loadMs)
+    }
+
+    @Test
+    fun msgLocalization() {
+        Msg.setLanguage("en")
+        assertEquals("Only mod files can be removed", Msg["only_mods_removable"])
+        assertTrue(Msg["scan_collections", 3, 10].contains("3"))
+        Msg.setLanguage("pt-BR")
+        assertEquals("Só arquivos de mod podem ser removidos", Msg["only_mods_removable"])
+        Msg.setLanguage("en")
+    }
+
+    @Test
+    fun versionCompare() {
+        assertTrue(isNewerVersion("v1.7", "1.6"))
+        assertTrue(isNewerVersion("1.7.1", "1.7"))
+        assertTrue(!isNewerVersion("v1.6", "1.6"))
+        assertTrue(!isNewerVersion("v1.5", "1.6"))
+        assertTrue(isNewerVersion("v2.0", "1.9.9"))
+    }
+
+    @Test
+    fun dependencyOrdering() {
+        val base = QueueModInfo("base", setOf(12 to 1, 5 to 2), setOf(12 to 99))
+        val dependent = QueueModInfo("dep", setOf(12 to 3), setOf(12 to 1, 5 to 2, 12 to 3))
+        val unrelated = QueueModInfo("other", setOf(12 to 7), emptySet())
+        val order = orderByDependencies(listOf(dependent, unrelated, base))
+        assertEquals(listOf(1, 2, 0), order.order) // stable; base (2) before dependent (0)
+        assertTrue(!order.hadCycle)
+        val a = QueueModInfo("a", setOf(1 to 1), setOf(1 to 2))
+        val b = QueueModInfo("b", setOf(1 to 2), setOf(1 to 1))
+        val cycle = orderByDependencies(listOf(a, b))
+        assertTrue(cycle.hadCycle)
+        assertEquals(listOf(0, 1), cycle.order)
+    }
+
+    @Test
+    fun backupManifestRoundtrip() {
+        val mods = listOf(
+            InstalledModInfo("Mod A (x)", "bigfile._mod.mod_a.000.000.tiger",
+                true, 100, 1, 4, 251, 50, 512),
+            InstalledModInfo("Mod B", "bigfile._mod.mod_b.000.000.tiger",
+                false, 50, 2, 5, 252, 26, 120)
+        )
+        val parsed = parseBackupManifest(backupManifest(mods))
+        assertEquals(2, parsed.size)
+        assertEquals("Mod A (x)", parsed[0].displayName)
+        assertTrue(parsed[0].enabled)
+        assertTrue(!parsed[1].enabled)
+        assertEquals(252, parsed[1].packageId)
+    }
+
+    @Test
+    fun enableDisableAndInfoAndValidate() {
+        val dir = createTempDir("rottr-toggle")
+        try {
+            // Copy reference mod pair into a temp game folder.
+            for (name in listOf(
+                "bigfile._mod.bunny_lara_barefoot.000.000.tiger",
+                "bigfile._mod.bunny_lara_barefoot.000.000.nfo"
+            )) {
+                File(base, "output/$name").copyTo(File(dir, name))
+            }
+            File(dir, "ROTTR.exe").writeBytes(byteArrayOf(1))
+            val folder = LocalGameFolder(dir)
+            var infos = listInstalledModInfos(folder)
+            assertEquals(1, infos.size)
+            assertTrue(infos[0].enabled)
+            assertEquals(26, infos[0].collections)
+            assertTrue("resources counted", infos[0].resources > 100)
+            assertTrue(validateGameFolder(folder).ok)
+            assertEquals(
+                FolderProblem.LOW_SPACE,
+                validateGameFolder(folder, Long.MAX_VALUE / 2).problem
+            )
+
+            setModEnabled(folder, infos[0].tigerName, false)
+            assertTrue(File(dir, infos[0].tigerName + DISABLED_SUFFIX).exists())
+            assertTrue(!File(dir, infos[0].tigerName).exists())
+            infos = listInstalledModInfos(folder)
+            assertEquals(1, infos.size)
+            assertTrue(!infos[0].enabled)
+            assertEquals(0, listInstalledMods(folder).size)
+
+            setModEnabled(folder, infos[0].tigerName, true)
+            infos = listInstalledModInfos(folder)
+            assertTrue(infos[0].enabled)
+            assertEquals(1, listInstalledMods(folder).size)
+        } finally {
+            dir.deleteRecursively()
+        }
+        val empty = createTempDir("rottr-empty")
+        try {
+            assertEquals(
+                FolderProblem.NOT_GAME_FOLDER,
+                validateGameFolder(LocalGameFolder(empty)).problem
+            )
+        } finally {
+            empty.deleteRecursively()
+        }
     }
 }

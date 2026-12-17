@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.provider.DocumentsContract
 import android.system.Os
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -30,7 +32,7 @@ class PfdRandomAccess(private val pfd: ParcelFileDescriptor) : RandomAccess {
         var done = 0
         while (done < len) {
             val n = Os.pread(fd, buf, pos + done)
-            if (n <= 0) throw IllegalStateException("Leitura incompleta do arquivo")
+            if (n <= 0) throw IllegalStateException(Msg["incomplete_read"])
             done += n
         }
         val out = ByteArray(len)
@@ -70,21 +72,21 @@ class SafGameFile(
     override fun lastModified(): Long = cachedModified
     override fun readText(): String =
         resolver.openInputStream(doc.uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            ?: throw IllegalStateException("Não consegui ler $name")
+            ?: throw IllegalStateException(Msg["cannot_read", name])
 
     override fun writeText(text: String) {
         resolver.openOutputStream(doc.uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-            ?: throw IllegalStateException("Não consegui escrever $name")
+            ?: throw IllegalStateException(Msg["cannot_write", name])
     }
 
     override fun openRead(): RandomAccess = PfdRandomAccess(
         resolver.openFileDescriptor(doc.uri, "r")
-            ?: throw IllegalStateException("Não consegui abrir $name")
+            ?: throw IllegalStateException(Msg["cannot_open", name])
     )
 
     override fun openReadWrite(): RandomAccess = PfdRandomAccess(
         resolver.openFileDescriptor(doc.uri, "rw")
-            ?: throw IllegalStateException("Não consegui abrir $name para escrita")
+            ?: throw IllegalStateException(Msg["cannot_open_write", name])
     )
 
     override fun delete(): Boolean = doc.delete()
@@ -103,17 +105,35 @@ class SafGameFolder(
     override fun create(name: String): GameFile {
         tree.findFile(name)?.delete()
         val doc = tree.createFile("application/octet-stream", name)
-            ?: throw IllegalStateException("Não consegui criar $name na pasta escolhida")
+            ?: throw IllegalStateException(Msg["cannot_create", name])
         // Some providers append an extension; fail loudly instead of
         // generating a package the game will never see.
         if (doc.name != name) {
             doc.delete()
-            throw IllegalStateException(
-                "O Android renomeou o arquivo para ${doc.name}. " +
-                    "Use o Shizuku ou escolha outra pasta."
-            )
+            throw IllegalStateException(Msg["renamed_by_android", doc.name])
         }
         return SafGameFile(resolver, doc)
+    }
+
+    override fun rename(oldName: String, newName: String): Boolean {
+        val doc = tree.findFile(oldName) ?: return false
+        if (tree.findFile(newName) != null) return false
+        return try {
+            val renamed = DocumentsContract.renameDocument(resolver, doc.uri, newName)
+            renamed != null && tree.findFile(newName) != null
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    override fun freeSpaceBytes(): Long? = try {
+        // SAF tree URIs do not expose a path; the game folder lives on
+        // the primary external storage, so its free space is the
+        // relevant number.
+        StatFs(android.os.Environment.getExternalStorageDirectory().path)
+            .availableBytes
+    } catch (e: Exception) {
+        null
     }
 }
 
@@ -151,6 +171,19 @@ class FileUserService() : IFileService.Stub() {
     }
 
     override fun delete(path: String): Boolean = File(path).delete()
+
+    override fun rename(oldPath: String, newPath: String): Boolean {
+        val src = File(oldPath)
+        val dst = File(newPath)
+        if (!src.exists() || dst.exists()) return false
+        return src.renameTo(dst)
+    }
+
+    override fun freeSpace(path: String): Long = try {
+        StatFs(File(path).parent ?: path).availableBytes
+    } catch (e: Exception) {
+        -1L
+    }
 
     override fun destroy() {
         exitProcess(0)
@@ -203,5 +236,17 @@ class ShizukuGameFolder(
         // Truncate/create through the service, then hand back the handle.
         service.open("$dirPath/$name", "wt").close()
         return ShizukuGameFile(service, dirPath, name)
+    }
+
+    override fun rename(oldName: String, newName: String): Boolean = try {
+        service.rename("$dirPath/$oldName", "$dirPath/$newName")
+    } catch (e: Exception) {
+        false
+    }
+
+    override fun freeSpaceBytes(): Long? = try {
+        service.freeSpace(dirPath).takeIf { it >= 0 }
+    } catch (e: Exception) {
+        null
     }
 }

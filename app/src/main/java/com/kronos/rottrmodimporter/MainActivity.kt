@@ -21,7 +21,11 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Switch
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,7 +36,16 @@ import androidx.documentfile.provider.DocumentFile
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import java.util.zip.ZipFile
 
 class MainActivity : Activity() {
@@ -43,6 +56,9 @@ class MainActivity : Activity() {
         const val SHIZUKU_REQUEST = 1001
         const val REQUEST_PICK_FOLDER = 2001
         const val REQUEST_PICK_MOD = 2002
+        const val REQUEST_PICK_BACKUP = 2003
+        const val LATEST_RELEASE_API =
+            "https://api.github.com/repos/Unknown15u/rottr-mod-importer/releases/latest"
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -60,6 +76,12 @@ class MainActivity : Activity() {
     private lateinit var exportButton: Button
     private lateinit var folderStatus: TextView
     private lateinit var modStatus: TextView
+    private lateinit var updateBanner: TextView
+    private lateinit var searchInput: EditText
+    private lateinit var backupExportButton: Button
+    private lateinit var backupImportButton: Button
+    private var lastMods: List<InstalledModInfo> = emptyList()
+    private var modSearch: String = ""
     private val allButtons = mutableListOf<Button>()
 
     private var gameFolder: GameFolder? = null
@@ -90,6 +112,15 @@ class MainActivity : Activity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivityForResult(intent, REQUEST_PICK_MOD)
+    }
+
+    private fun pickBackup() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, REQUEST_PICK_BACKUP)
     }
 
     // --- Remembered game folder (SAF persistable permission + saved URI) ---
@@ -123,6 +154,7 @@ class MainActivity : Activity() {
                 gameFolder = SafGameFolder(contentResolver, tree)
                 folderDescription = (tree.name ?: uri).toString()
                 log(getString(R.string.log_folder_restored, folderDescription))
+                validateFolderAsync()
             } else {
                 // Permission revoked or folder gone: forget it and ask again.
                 prefs.edit().remove("game_folder_uri").apply()
@@ -150,6 +182,7 @@ class MainActivity : Activity() {
                     saveFolderUri(uri)
                     log(getString(R.string.log_folder_selected))
                     refreshState()
+                    validateFolderAsync()
                 }
             }
             REQUEST_PICK_MOD -> {
@@ -167,6 +200,10 @@ class MainActivity : Activity() {
                     log(getString(R.string.log_mod_selected, name))
                 }
                 refreshState()
+            }
+            REQUEST_PICK_BACKUP -> {
+                val uri = data?.data ?: return
+                restoreBackup(uri)
             }
         }
     }
@@ -234,7 +271,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        diag("onCreate start v1.6")
+        Msg.setLanguage(
+            try {
+                resources.configuration.locales[0].language
+            } catch (e: Exception) {
+                Locale.getDefault().language
+            }
+        )
+        diag("onCreate start v1.7")
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
             diag("UNCAUGHT: ${e.javaClass.name}: ${e.message}\n" +
                 e.stackTraceToString())
@@ -253,6 +297,7 @@ class MainActivity : Activity() {
             restoreSavedFolder()
             if (gameFolder == null) log(getString(R.string.log_main_path))
             refreshState()
+            checkForUpdate()
             diag("onCreate done")
         } catch (e: Throwable) {
             diag("onCreate FAILED: ${e.javaClass.name}: ${e.message}\n" +
@@ -392,6 +437,22 @@ class MainActivity : Activity() {
             setShadowLayer(6f, 0f, 2f, Color.BLACK)
         })
 
+        updateBanner = TextView(this).apply {
+            textSize = 14f; setTextColor(Color.parseColor("#06222B"))
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(colTeal, colAccent)
+            ).apply { cornerRadius = dp(12).toFloat() }
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        root.addView(updateBanner)
+
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -463,11 +524,35 @@ class MainActivity : Activity() {
         // Card 3: installed mods
         val modsCard = card()
         modsCard.addView(label(R.string.installed_mods, 15f, colAccent, true))
+        searchInput = EditText(this).apply {
+            setHint(R.string.search_mods)
+            textSize = 14f; setTextColor(colText)
+            setHintTextColor(colMuted)
+            background = rounded(Color.parseColor("#0E1B24"), colStroke, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    modSearch = s?.toString()?.trim()?.lowercase() ?: ""
+                    renderMods()
+                }
+            })
+        }
+        modsCard.addView(searchInput)
         modsLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
         }
         modsCard.addView(modsLayout)
+        backupExportButton = styledButton(R.string.backup_export, false) { exportBackup() }
+        modsCard.addView(backupExportButton)
+        backupImportButton = styledButton(R.string.backup_import, false) { pickBackup() }
+        modsCard.addView(backupImportButton)
         content.addView(modsCard)
 
         // Card 4: log (own scroll area)
@@ -483,6 +568,7 @@ class MainActivity : Activity() {
             addView(logView)
         }
         logCard.addView(logScroll)
+        logCard.addView(styledButton(R.string.share_log, false) { shareLog() })
         content.addView(logCard)
 
         setContentView(frame)
@@ -584,8 +670,13 @@ class MainActivity : Activity() {
             installButton.alpha = if (installButton.isEnabled) 1f else 0.45f
             exportButton.isEnabled = !busy && hasFolder
             exportButton.alpha = if (exportButton.isEnabled) 1f else 0.45f
+            backupExportButton.isEnabled = !busy && hasFolder
+            backupExportButton.alpha = if (backupExportButton.isEnabled) 1f else 0.45f
+            backupImportButton.isEnabled = !busy && hasFolder
+            backupImportButton.alpha = if (backupImportButton.isEnabled) 1f else 0.45f
             for (b in allButtons) {
-                if (b !== installButton && b !== exportButton) {
+                if (b !== installButton && b !== exportButton &&
+                    b !== backupExportButton && b !== backupImportButton) {
                     b.isEnabled = !busy
                     b.alpha = if (busy) 0.45f else 1f
                 }
@@ -594,50 +685,128 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
+        bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
+        bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    private fun formatDate(millis: Long): String =
+        if (millis <= 0) "—"
+        else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(millis))
+
     private fun refreshModsList() {
-        modsLayout.removeAllViews()
-        val folder = gameFolder ?: return
+        val folder = gameFolder
+        if (folder == null) {
+            lastMods = emptyList()
+            renderMods()
+            return
+        }
         executor.execute {
             val mods = try {
-                listInstalledMods(folder)
+                listInstalledModInfos(folder)
             } catch (e: Exception) {
                 log(getString(R.string.log_list_error, e.message))
                 emptyList()
             }
             ui.post {
-                modsLayout.removeAllViews()
-                if (mods.isEmpty()) {
-                    modsLayout.addView(TextView(this).apply {
-                        setText(R.string.mods_none); textSize = 14f
-                        setTextColor(colMuted)
-                    })
+                lastMods = mods
+                renderMods()
+            }
+        }
+    }
+
+    private fun renderMods() {
+        if (!::modsLayout.isInitialized) return
+        modsLayout.removeAllViews()
+        val visible = if (modSearch.isEmpty()) lastMods
+        else lastMods.filter { it.displayName.lowercase().contains(modSearch) }
+        if (visible.isEmpty()) {
+            modsLayout.addView(TextView(this).apply {
+                setText(
+                    if (lastMods.isEmpty()) R.string.mods_none
+                    else R.string.mods_no_match
+                )
+                textSize = 14f; setTextColor(colMuted)
+            })
+            return
+        }
+        for (mod in visible) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(Color.parseColor("#0E1B24"), colStroke, 12)
+                setPadding(dp(12), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                alpha = if (mod.enabled) 1f else 0.55f
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            texts.addView(TextView(this).apply {
+                text = mod.displayName; textSize = 15f; setTextColor(colText)
+            })
+            texts.addView(TextView(this).apply {
+                text = if (mod.collections >= 0) getString(
+                    R.string.mod_info, formatBytes(mod.sizeBytes),
+                    formatDate(mod.lastModified), mod.collections, mod.resources
+                ) else getString(
+                    R.string.mod_info_unknown, formatBytes(mod.sizeBytes),
+                    formatDate(mod.lastModified)
+                )
+                textSize = 12f; setTextColor(colMuted)
+            })
+            texts.addView(TextView(this).apply {
+                setText(if (mod.enabled) R.string.mod_enabled else R.string.mod_disabled)
+                textSize = 12f
+                setTextColor(if (mod.enabled) colAccent else colDanger)
+            })
+            row.addView(texts)
+            row.addView(Switch(this).apply {
+                isChecked = mod.enabled
+                isEnabled = !busy
+                contentDescription = mod.displayName
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked != mod.enabled) toggleMod(mod, checked)
                 }
-                for ((display, tigerName) in mods) {
-                    val row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = rounded(Color.parseColor("#0E1B24"), colStroke, 12)
-                        setPadding(dp(12), dp(8), dp(8), dp(8))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply { bottomMargin = dp(8) }
-                    }
-                    row.addView(TextView(this).apply {
-                        text = display; textSize = 15f; setTextColor(colText)
-                        layoutParams = LinearLayout.LayoutParams(0,
-                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    })
-                    row.addView(Button(this).apply {
-                        setText(R.string.remove); isAllCaps = false; textSize = 13f
-                        minHeight = dp(44)
-                        background = rounded(Color.TRANSPARENT, colStroke, 10)
-                        setTextColor(colDanger)
-                        isEnabled = !busy
-                        setOnClickListener { confirmRemove(display, tigerName) }
-                    })
-                    modsLayout.addView(row)
-                }
+            })
+            row.addView(Button(this).apply {
+                setText(R.string.remove); isAllCaps = false; textSize = 13f
+                minHeight = dp(44)
+                background = rounded(Color.TRANSPARENT, colStroke, 10)
+                setTextColor(colDanger)
+                isEnabled = !busy
+                setOnClickListener { confirmRemove(mod.displayName, mod.tigerName) }
+            })
+            modsLayout.addView(row)
+        }
+    }
+
+    private fun toggleMod(mod: InstalledModInfo, enabled: Boolean) {
+        val folder = gameFolder ?: return
+        setBusy(true)
+        executor.execute {
+            try {
+                setModEnabled(folder, mod.tigerName, enabled)
+                log(
+                    getString(
+                        if (enabled) R.string.log_mod_enabled
+                        else R.string.log_mod_disabled,
+                        mod.displayName
+                    )
+                )
+            } catch (e: Throwable) {
+                log(getString(R.string.log_toggle_error, e.message))
+            } finally {
+                setBusy(false)
+                refreshState()
             }
         }
     }
@@ -685,7 +854,7 @@ class MainActivity : Activity() {
             .daemon(false)
             .processNameSuffix("fileservice")
             .debuggable(false)
-            .version(1)
+            .version(2)
         Shizuku.bindUserService(args, shizukuConnection)
         log(getString(R.string.log_shizuku_connecting))
     }
@@ -698,6 +867,48 @@ class MainActivity : Activity() {
         return uri.lastPathSegment ?: "mod"
     }
 
+    /** A queue mod already extracted and analyzed for dependencies. */
+    private class PreparedMod(
+        val uri: Uri,
+        val fileName: String,
+        val dir: File,
+        val modName: String,
+        val modFiles: List<ModFile>,
+        val provides: Set<Pair<Int, Int>>,
+        val references: Set<Pair<Int, Int>>
+    )
+
+    private fun querySize(uri: Uri): Long {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getLong(0)
+            }
+        return 0L
+    }
+
+    private fun folderProblemMessage(check: FolderCheck): String = when (check.problem) {
+        FolderProblem.NOT_GAME_FOLDER -> getString(R.string.err_not_game_folder)
+        FolderProblem.LOW_SPACE -> getString(
+            R.string.err_low_space,
+            formatBytes(check.requiredBytes), formatBytes(check.freeBytes ?: 0)
+        )
+        FolderProblem.NONE -> ""
+    }
+
+    private fun validateFolderAsync() {
+        val folder = gameFolder ?: return
+        executor.execute {
+            try {
+                val check = validateGameFolder(folder)
+                if (!check.ok) {
+                    log(getString(R.string.log_folder_warning, folderProblemMessage(check)))
+                }
+            } catch (e: Exception) {
+                // Validation is advisory here; install re-checks for real.
+            }
+        }
+    }
+
     private fun installMod() {
         val folder = gameFolder ?: return
         val queue = modQueue
@@ -706,10 +917,32 @@ class MainActivity : Activity() {
         executor.execute {
             var installed = 0
             var failed = 0
+            val prepared = mutableListOf<PreparedMod>()
             try {
-                // Install the whole queue in order; each install reuses the
-                // persistent usage index, and one failure does not stop
-                // the rest of the queue.
+                // 0) Validate the game folder and free space up front.
+                // Generated packages are roughly the mod archive size;
+                // require 2x + margin so generation cannot die midway.
+                val estimate = queue.sumOf { querySize(it.first) } * 2 +
+                    64L * 1024 * 1024
+                val check = validateGameFolder(folder, estimate)
+                if (!check.ok) {
+                    val message = folderProblemMessage(check)
+                    log(getString(R.string.log_folder_warning, message))
+                    ui.post {
+                        AlertDialog.Builder(this)
+                            .setTitle(R.string.step_folder)
+                            .setMessage(message)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show()
+                    }
+                    return@execute
+                }
+
+                // 1) Extract + analyze the whole queue first, so install
+                // order can follow dependencies between selected mods.
+                val queueDir = File(cacheDir, "mod-queue")
+                queueDir.deleteRecursively()
+                queueDir.mkdirs()
                 for ((index, item) in queue.withIndex()) {
                     val (uri, name) = item
                     modFileName = name
@@ -718,18 +951,60 @@ class MainActivity : Activity() {
                     else ""
                     overallProgress = 0f
                     lastProgressUiMs = 0L
-                    if (queue.size > 1) log(queuePrefix)
                     try {
-                        doInstall(folder, uri)
-                        installed++
+                        prepared.add(prepareMod(uri, name, File(queueDir, "mod-$index")))
+                    } catch (e: Throwable) {
+                        failed++
+                        log(getString(R.string.log_mod_failed, name,
+                            "${e.javaClass.simpleName}: ${e.message}"))
+                        diag("prepare FAILED ($name): ${e.javaClass.name}: ${e.message}\n" +
+                            e.stackTraceToString())
+                    }
+                }
+                if (prepared.isEmpty()) return@execute
+
+                // 2) Order by dependencies (stable; cycles keep user order).
+                val order = orderByDependencies(prepared.map {
+                    QueueModInfo(it.modName, it.provides, it.references)
+                })
+                if (order.hadCycle) log(getString(R.string.log_dependency_cycle))
+                for ((dep, dependent) in order.edges) {
+                    log(getString(
+                        R.string.log_dependency_edge,
+                        prepared[dependent].modName, prepared[dep].modName
+                    ))
+                }
+                if (order.order != prepared.indices.toList()) {
+                    log(getString(
+                        R.string.log_queue_reordered,
+                        order.order.joinToString(" → ") { prepared[it].modName }
+                    ))
+                }
+
+                // 3) Install in dependency order; one failure (or a
+                // conflict the user declines) does not stop the queue.
+                for ((position, index) in order.order.withIndex()) {
+                    val mod = prepared[index]
+                    modFileName = mod.fileName
+                    queuePrefix = if (prepared.size > 1)
+                        getString(
+                            R.string.queue_progress,
+                            position + 1, prepared.size, mod.fileName
+                        )
+                    else ""
+                    overallProgress = 0f
+                    lastProgressUiMs = 0L
+                    if (prepared.size > 1) log(queuePrefix)
+                    try {
+                        if (doInstallPrepared(folder, mod)) installed++
                     } catch (e: Throwable) {
                         // Throwable, not just Exception: a NoClassDefFoundError
                         // here used to kill the install thread silently and
                         // leave the screen stuck on "Extraindo…" forever.
                         failed++
-                        log(getString(R.string.log_mod_failed, name,
+                        log(getString(R.string.log_mod_failed, mod.fileName,
                             "${e.javaClass.simpleName}: ${e.message}"))
-                        diag("install FAILED ($name): ${e.javaClass.name}: ${e.message}\n" +
+                        diag("install FAILED (${mod.fileName}): ${e.javaClass.name}: ${e.message}\n" +
                             e.stackTraceToString())
                         e.printStackTrace()
                     }
@@ -738,6 +1013,7 @@ class MainActivity : Activity() {
                     log(getString(R.string.log_queue_done, installed, failed))
                 }
             } finally {
+                for (mod in prepared) mod.dir.deleteRecursively()
                 queuePrefix = ""
                 setBusy(false)
                 refreshState()
@@ -745,45 +1021,75 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun doInstall(folder: GameFolder, uri: Uri) {
-        // 1) Copy + extract the mod package into cache.
-        onProgressEvent(ProgressEvent(Stages.EXTRACT, 0, 0, getString(R.string.log_extracting, modFileName)))
-        log(getString(R.string.log_extracting, modFileName))
-        val cacheMod = File(cacheDir, "mod-package")
-        cacheMod.deleteRecursively()
-        cacheMod.mkdirs()
+    private fun prepareMod(uri: Uri, name: String, dir: File): PreparedMod {
+        onProgressEvent(ProgressEvent(Stages.EXTRACT, 0, 0, getString(R.string.log_extracting, name)))
+        log(getString(R.string.log_extracting, name))
+        dir.deleteRecursively()
+        dir.mkdirs()
         val archiveFile = File(cacheDir, "mod-archive")
         contentResolver.openInputStream(uri)?.use { input ->
             archiveFile.outputStream().buffered(256 * 1024).use { out ->
                 input.copyTo(out, 256 * 1024)
             }
         } ?: throw IllegalStateException(getString(R.string.err_read_mod))
-        extractArchive(archiveFile, cacheMod)
+        extractArchive(archiveFile, dir)
         archiveFile.delete()
 
-        val (modRoot, modName) = detectModRoot(cacheMod)
+        val (modRoot, modName) = detectModRoot(dir)
         val modFiles = walkModFiles(modRoot)
-        if (modFiles.none { tryGetResourceKey(it.relPath) != null }) {
+        val provides = HashSet<Pair<Int, Int>>()
+        for (file in modFiles) {
+            tryGetResourceKey(file.relPath)?.let { provides.add(it.type to it.id) }
+        }
+        if (provides.isEmpty()) {
             throw IllegalStateException(getString(R.string.err_no_resources))
         }
         log(getString(R.string.log_mod_files, modName, modFiles.size))
 
-        // 2) Ask before replacing an existing mod with the same name.
+        // External references of model/dtp/material files tell us which
+        // resources this mod expects from elsewhere (a dependency mod
+        // or the base game). Read one file at a time: bounded memory.
+        val references = HashSet<Pair<Int, Int>>()
+        for (file in modFiles) {
+            val key = tryGetResourceKey(file.relPath) ?: continue
+            if (!mightHaveRefDefinitions(key)) continue
+            try {
+                val data = file.read()
+                if (data.size < 20) continue
+                for (ref in ResourceReader(data).externalRefs) {
+                    references.add(ref.type to ref.id)
+                }
+            } catch (e: Exception) {
+                // Unreadable refs only lose ordering info, never block.
+            }
+        }
+        return PreparedMod(uri, name, dir, modName, modFiles, provides, references)
+    }
+
+    /** Returns true when the mod was installed, false when skipped. */
+    private fun doInstallPrepared(folder: GameFolder, prepared: PreparedMod): Boolean {
+        val modName = prepared.modName
+        val modFiles = prepared.modFiles
+
+        // Ask before replacing an existing mod with the same name
+        // (enabled or disabled form).
         val simplified = ArchiveSet(
             emptyList(), folder, HashLookup(emptySequence()), emptySet()
         ).simplifiedModName(modName)
         val existingTiger = "bigfile._mod.$simplified.000.000.tiger"
-        if (folder.file(existingTiger) != null) {
+        if (folder.file(existingTiger) != null ||
+            folder.file(existingTiger + DISABLED_SUFFIX) != null
+        ) {
             val replace = askReplace(modName)
             if (!replace) {
                 log(getString(R.string.log_replace_cancelled))
-                return
+                return false
             }
             removeInstalledMod(folder, existingTiger)
             log(getString(R.string.log_previous_removed))
         }
 
-        // 3) Load game archives + generate the package.
+        // Load game archives + generate the package.
         log(getString(R.string.log_loading_names))
         val hashLookup = HashLookup(
             assets.open("ROTR_PC_Release.list").bufferedReader(Charsets.UTF_8)
@@ -799,6 +1105,22 @@ class MainActivity : Activity() {
         if (pkg.duplicates.isNotEmpty()) {
             log(getString(R.string.log_duplicates, pkg.duplicates.toString()))
         }
+
+        // Conflict warning: another enabled mod already replaces some
+        // of the same resources (same outfit). Dependencies normally
+        // provide different resources, so this stays quiet for them.
+        val conflicts = findConflicts(loaded.archiveSet, prepared.provides)
+        if (conflicts.isNotEmpty()) {
+            val totalShared = conflicts.sumOf { it.sharedResources }
+            val names = conflicts.joinToString(", ") {
+                "${it.displayName} (${it.sharedResources})"
+            }
+            if (!askConflict(modName, totalShared, names)) {
+                log(getString(R.string.log_conflict_cancelled, modName))
+                return false
+            }
+        }
+
         val installer = ModInstaller(loaded.archiveSet, loaded.usageCache)
         val archive = installer.install(
             pkg, loaded.nextVersion, loaded.nextPackageId, report
@@ -812,6 +1134,23 @@ class MainActivity : Activity() {
         }
         report.warnings.forEach { log(getString(R.string.log_warning, it)) }
         log(getString(R.string.log_open_game))
+        return true
+    }
+
+    private fun askConflict(modName: String, shared: Int, names: String): Boolean {
+        var answer = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        ui.post {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.conflict_title)
+                .setMessage(getString(R.string.conflict_message, modName, shared, names))
+                .setPositiveButton(R.string.install_anyway) { _, _ -> answer = true; latch.countDown() }
+                .setNegativeButton(R.string.cancel) { _, _ -> latch.countDown() }
+                .setOnCancelListener { latch.countDown() }
+                .show()
+        }
+        latch.await()
+        return answer
     }
 
     private fun askReplace(modName: String): Boolean {
@@ -935,6 +1274,260 @@ class MainActivity : Activity() {
         }
         walk(root, "")
         return result
+    }
+
+    // ------------------------------------------------------------ backup / restore
+
+    private fun copyGameFileTo(file: GameFile, out: java.io.OutputStream) {
+        file.openRead().use { ra ->
+            var pos = 0L
+            val total = ra.length()
+            while (pos < total) {
+                val chunk = ra.readAt(pos, minOf(1024 * 1024, (total - pos).toInt()))
+                out.write(chunk)
+                pos += chunk.size
+            }
+        }
+    }
+
+    private fun exportBackup() {
+        val folder = gameFolder ?: return
+        setBusy(true)
+        executor.execute {
+            try {
+                val mods = listInstalledModInfos(folder)
+                if (mods.isEmpty()) {
+                    log(getString(R.string.log_backup_none))
+                    return@execute
+                }
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                val backupName = "rottr-mods-backup-$stamp.zip"
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, backupName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                    put(
+                        MediaStore.Downloads.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS
+                    )
+                }
+                val uri = contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                ) ?: throw IllegalStateException(
+                    getString(R.string.err_create_download, backupName)
+                )
+                contentResolver.openOutputStream(uri)?.use { raw ->
+                    ZipOutputStream(raw.buffered(256 * 1024)).use { zip ->
+                        zip.putNextEntry(ZipEntry(BACKUP_MANIFEST_NAME))
+                        zip.write(backupManifest(mods).toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                        for (mod in mods) {
+                            for (name in listOf(
+                                mod.fileName(mod.enabled),
+                                (if (mod.enabled) mod.nfoName
+                                 else mod.nfoName + DISABLED_SUFFIX)
+                            )) {
+                                val file = folder.file(name) ?: continue
+                                zip.putNextEntry(ZipEntry(name))
+                                copyGameFileTo(file, zip)
+                                zip.closeEntry()
+                            }
+                        }
+                    }
+                } ?: throw IllegalStateException(
+                    getString(R.string.err_create_download, backupName)
+                )
+                log(getString(R.string.log_backup_done, backupName, mods.size))
+            } catch (e: Throwable) {
+                log(getString(R.string.log_backup_error, e.message))
+            } finally {
+                setBusy(false)
+                refreshState()
+            }
+        }
+    }
+
+    private fun restoreBackup(uri: Uri) {
+        val folder = gameFolder ?: return
+        setBusy(true)
+        executor.execute {
+            try {
+                val backupFile = File(cacheDir, "mods-backup.zip")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    backupFile.outputStream().buffered(256 * 1024).use { out ->
+                        input.copyTo(out, 256 * 1024)
+                    }
+                } ?: throw IllegalStateException(getString(R.string.err_read_mod))
+
+                // Inspect first: only _mod files + our manifest, nothing else.
+                val entries = mutableListOf<Pair<String, Long>>()
+                var manifest: List<BackupEntry> = emptyList()
+                ZipFile(backupFile).use { zip ->
+                    for (entry in zip.entries()) {
+                        if (entry.isDirectory) continue
+                        val base = entry.name.substringAfterLast('/')
+                        when {
+                            base == BACKUP_MANIFEST_NAME -> {
+                                manifest = parseBackupManifest(
+                                    zip.getInputStream(entry)
+                                        .bufferedReader(Charsets.UTF_8).readText()
+                                )
+                            }
+                            isModFileName(base) ->
+                                entries.add(base to maxOf(entry.size, 0L))
+                            else -> throw IllegalStateException(
+                                getString(R.string.err_backup_invalid)
+                            )
+                        }
+                    }
+                }
+                val tigerCount = entries.count {
+                    isModTigerName(it.first.removeSuffix(DISABLED_SUFFIX))
+                }
+                if (tigerCount == 0) {
+                    throw IllegalStateException(getString(R.string.err_backup_invalid))
+                }
+                val check = validateGameFolder(
+                    folder, entries.sumOf { it.second } + 16L * 1024 * 1024
+                )
+                if (!check.ok) {
+                    throw IllegalStateException(folderProblemMessage(check))
+                }
+                val modCount = if (manifest.isNotEmpty()) manifest.size else tigerCount
+                if (!askRestore(modCount)) {
+                    log(getString(R.string.log_restore_cancelled))
+                    return@execute
+                }
+                // Write in manifest order (load order), then any extras.
+                val orderedNames = mutableListOf<String>()
+                for (entry in manifest) {
+                    val tiger = if (entry.enabled) entry.tigerName
+                    else entry.tigerName + DISABLED_SUFFIX
+                    val nfo = entry.tigerName.removeSuffix(".tiger") + ".nfo" +
+                        if (entry.enabled) "" else DISABLED_SUFFIX
+                    orderedNames.add(tiger)
+                    orderedNames.add(nfo)
+                }
+                for ((name, _) in entries) {
+                    if (name !in orderedNames) orderedNames.add(name)
+                }
+                var written = 0
+                ZipFile(backupFile).use { zip ->
+                    val byBase = zip.entries().toList()
+                        .associateBy { it.name.substringAfterLast('/') }
+                    for (name in orderedNames) {
+                        val entry = byBase[name] ?: continue
+                        // Drop the opposite enabled/disabled form so the
+                        // restored state is unambiguous.
+                        val opposite = if (name.endsWith(DISABLED_SUFFIX))
+                            name.removeSuffix(DISABLED_SUFFIX)
+                        else name + DISABLED_SUFFIX
+                        folder.file(opposite)?.delete()
+                        val target = folder.create(name)
+                        zip.getInputStream(entry).use { input ->
+                            target.openReadWrite().use { ra ->
+                                ra.truncate(0)
+                                val buf = ByteArray(256 * 1024)
+                                var pos = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    ra.writeAt(pos, buf.copyOf(n))
+                                    pos += n
+                                }
+                            }
+                        }
+                        written++
+                    }
+                }
+                backupFile.delete()
+                log(getString(R.string.log_restore_done, modCount))
+            } catch (e: Throwable) {
+                log(getString(R.string.log_restore_error, e.message))
+                diag("restore FAILED: ${e.javaClass.name}: ${e.message}\n" +
+                    e.stackTraceToString())
+            } finally {
+                setBusy(false)
+                refreshState()
+            }
+        }
+    }
+
+    private fun askRestore(modCount: Int): Boolean {
+        var answer = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        ui.post {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.backup_restore_title)
+                .setMessage(getString(R.string.backup_restore_message, modCount))
+                .setPositiveButton(R.string.restore) { _, _ -> answer = true; latch.countDown() }
+                .setNegativeButton(R.string.cancel) { _, _ -> latch.countDown() }
+                .setOnCancelListener { latch.countDown() }
+                .show()
+        }
+        latch.await()
+        return answer
+    }
+
+    // ------------------------------------------------------------ share log / update check
+
+    private fun shareLog() {
+        try {
+            val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+            val text = getString(R.string.log_shared_header, version) + "\n\n" +
+                logView.text.toString().takeLast(100_000)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.share_log_title))
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(intent, getString(R.string.share_log_title)))
+        } catch (e: Exception) {
+            log(getString(R.string.log_error, e.javaClass.simpleName, e.message))
+        }
+    }
+
+    /**
+     * Discreet update check against the GitHub releases of
+     * Unknown15u/rottr-mod-importer. Offline or any failure = silence;
+     * the app never blocks on this.
+     */
+    private fun checkForUpdate() {
+        Thread {
+            try {
+                val current = packageManager
+                    .getPackageInfo(packageName, 0).versionName ?: return@Thread
+                val connection = URL(LATEST_RELEASE_API).openConnection()
+                    as HttpURLConnection
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "ROTTR-Mod-Importer")
+                if (connection.responseCode != 200) return@Thread
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                val tag = Regex(""""tag_name"\s*:\s*"([^"]+)"""")
+                    .find(body)?.groupValues?.get(1) ?: return@Thread
+                val url = Regex(""""html_url"\s*:\s*"([^"]+)"""")
+                    .find(body)?.groupValues?.get(1)
+                    ?: "https://github.com/Unknown15u/rottr-mod-importer/releases"
+                if (isNewerVersion(tag, current)) {
+                    ui.post {
+                        updateBanner.text = getString(R.string.update_available, tag)
+                        updateBanner.visibility = View.VISIBLE
+                        updateBanner.setOnClickListener {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            } catch (e: Exception) {
+                                // No browser: the log line still tells the user.
+                            }
+                        }
+                    }
+                    log(getString(R.string.log_update_available, tag, current))
+                }
+            } catch (e: Exception) {
+                // Offline / rate-limited / no release yet: stay silent.
+            }
+        }.start()
     }
 
     private fun exportMods() {

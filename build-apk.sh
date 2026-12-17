@@ -10,11 +10,11 @@ ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 BT="$ANDROID_HOME/build-tools/36.0.0"
 export PATH="$JAVA_HOME/bin:$PATH"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
-DEPS="${DEPS:-/var/tmp/deps}"
+DEPS=/var/tmp/deps
 WORK=/var/tmp/rottr-mod-importer-build
-KEYSTORE="${KEYSTORE:-$HOME/.android/rottr-mod-importer.keystore}"
-KEYSTORE_PASS_FILE="${KEYSTORE_PASS_FILE:-$HOME/.android/rottr-mod-importer.pass}"
-OUT_APK="${OUT_APK:-$APP_DIR/ROTTR-Mod-Importer.apk}"
+KEYSTORE="$HOME/workspace/keystores-backup/rottr-mod-importer.keystore"
+KEYSTORE_PASS_FILE="$HOME/workspace/keystores-backup/rottr-mod-importer.PASSWORD.txt"
+OUT_APK="$HOME/workspace/your_files/ROTTR-Mod-Importer.apk"
 
 rm -rf "$WORK"
 mkdir -p "$WORK/deps" "$WORK/gen" "$WORK/classes" "$WORK/dex" "$WORK/res"
@@ -59,7 +59,7 @@ sed 's|<manifest |<manifest package="com.kronos.rottrmodimporter" |' \
     -R "$WORK/res/compiled.zip" --auto-add-overlay \
     --java "$WORK/gen" \
     --min-sdk-version 29 --target-sdk-version 35 \
-    --version-code 7 --version-name 1.6
+    --version-code 8 --version-name 1.7
 
 # AIDL -> Java stub
 "$BT/aidl" -I"$APP_DIR/app/src/main/aidl" -o"$WORK/gen" \
@@ -92,7 +92,7 @@ KOTLINC_CP="$DEPS/kotlin-compiler-embeddable-2.0.21.jar:$DEPS/kotlin-stdlib-2.0.
     -R "$WORK/res/compiled.zip" --auto-add-overlay \
     -A "$APP_DIR/app/src/main/assets" \
     --min-sdk-version 29 --target-sdk-version 35 \
-    --version-code 7 --version-name 1.6
+    --version-code 8 --version-name 1.7
 
 cd "$WORK/dex" && zip -q "$WORK/unsigned.apk" classes*.dex
 "$BT/zipalign" -p -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
